@@ -269,23 +269,43 @@ document.getElementById('enviar').addEventListener('click', function () {
     _honey: document.getElementById('_honey').value
   };
 
-  // cópia para a planilha (não atrapalha o e-mail se falhar)
-  try { fetch(PLANILHA, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(dados) }).catch(function () {}); } catch (e) {}
-
-  fetch(DESTINO, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-    body: JSON.stringify(dados)
-  })
+  // planilha: confirma se gravou (o Apps Script responde {ok:true})
+  var planilhaOk = fetch(PLANILHA, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(dados) })
     .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (String(res.success) !== 'true') throw new Error(res.message || 'falha');
+    .then(function (res) { return res.ok === true; })
+    .catch(function () { return false; });
+
+  // e-mail: até 3 tentativas (o FormSubmit às vezes falha na primeira)
+  function tentarEmail(n) {
+    return fetch(DESTINO, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(dados)
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (res) { if (String(res.success) !== 'true') throw new Error(res.message || 'falha'); return true; })
+      .catch(function () {
+        if (n >= 3) return false;
+        return new Promise(function (ok) { setTimeout(ok, n * 1500); }).then(function () { return tentarEmail(n + 1); });
+      });
+  }
+  var emailOk = tentarEmail(1);
+
+  Promise.all([planilhaOk, emailOk]).then(function (r) {
+    if (!r[1]) {   // último recurso para o e-mail: envio comum do FormSubmit, em segundo plano
+      try {
+        var f = new FormData();
+        Object.keys(dados).forEach(function (k) { f.append(k, dados[k]); });
+        navigator.sendBeacon(DESTINO.replace('/ajax/', '/'), f);
+      } catch (e) {}
+    }
+    if (r[0] || r[1]) {   // chegou em pelo menos um lugar: lead garantido
       try { fbq('track', 'Lead', { content_category: tipo }); } catch (e) {}   // sem dados pessoais
       ir(4);
-    })
-    .catch(function () {
+    } else {
       botao.disabled = false; botao.textContent = 'Quero minha cotação'; erro.hidden = false;
-    });
+    }
+  });
 });
 </script>
 </body>
