@@ -282,7 +282,8 @@ document.getElementById('enviar').addEventListener('click', function () {
     .then(function (res) { return res.ok === true; })
     .catch(function () { return false; });
 
-  // e-mail: até 3 tentativas de 8 s (o FormSubmit às vezes falha ou fica fora do ar)
+  // e-mail RESERVA (FormSubmit): só se a planilha falhar, porque a planilha já manda o e-mail.
+  // até 3 tentativas de 8 s (o FormSubmit às vezes falha ou fica fora do ar)
   function tentarEmail(n) {
     return buscar(DESTINO, {
       method: 'POST',
@@ -296,29 +297,22 @@ document.getElementById('enviar').addEventListener('click', function () {
         return new Promise(function (ok) { setTimeout(ok, n * 1500); }).then(function () { return tentarEmail(n + 1); });
       });
   }
-  var emailOk = tentarEmail(1);
-  emailOk.then(function (ok) {
-    if (ok) return;   // último recurso para o e-mail: envio comum do FormSubmit, em segundo plano
-    try {
-      var f = new FormData();
-      Object.keys(dados).forEach(function (k) { f.append(k, dados[k]); });
-      navigator.sendBeacon(DESTINO.replace('/ajax/', '/'), f);
-    } catch (e) {}
-  });
-
-  // sucesso assim que chegar em UM dos dois (não espera o outro)
-  var feito = false, falhas = 0;
   function sucesso() {
-    if (feito) return; feito = true;
     try { fbq('track', 'Lead', { content_category: tipo }); } catch (e) {}   // sem dados pessoais
     ir(4);
   }
-  function falhou() {
-    if (feito || ++falhas < 2) return;
-    botao.disabled = false; botao.textContent = 'Quero minha cotação'; erro.hidden = false;
-  }
-  planilhaOk.then(function (ok) { ok ? sucesso() : falhou(); });
-  emailOk.then(function (ok) { ok ? sucesso() : falhou(); });
+  planilhaOk.then(function (ok) {
+    if (ok) return sucesso();   // gravou na planilha e a planilha mandou o e-mail
+    tentarEmail(1).then(function (ok2) {
+      if (ok2) return sucesso();
+      try {   // último recurso: envio comum do FormSubmit, em segundo plano
+        var f = new FormData();
+        Object.keys(dados).forEach(function (k) { f.append(k, dados[k]); });
+        navigator.sendBeacon(DESTINO.replace('/ajax/', '/'), f);
+      } catch (e) {}
+      botao.disabled = false; botao.textContent = 'Quero minha cotação'; erro.hidden = false;
+    });
+  });
 });
 </script>
 </body>
