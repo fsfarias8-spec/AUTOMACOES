@@ -269,19 +269,26 @@ document.getElementById('enviar').addEventListener('click', function () {
     _honey: document.getElementById('_honey').value
   };
 
+  // fetch com tempo máximo: servidor fora do ar não deixa a pessoa presa em "Enviando..."
+  function buscar(url, opcoes, ms) {
+    var ctl = window.AbortController ? new AbortController() : null;
+    if (ctl) { opcoes.signal = ctl.signal; setTimeout(function () { ctl.abort(); }, ms); }
+    return fetch(url, opcoes);
+  }
+
   // planilha: confirma se gravou (o Apps Script responde {ok:true})
-  var planilhaOk = fetch(PLANILHA, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(dados) })
+  var planilhaOk = buscar(PLANILHA, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(dados) }, 15000)
     .then(function (r) { return r.json(); })
     .then(function (res) { return res.ok === true; })
     .catch(function () { return false; });
 
-  // e-mail: até 3 tentativas (o FormSubmit às vezes falha na primeira)
+  // e-mail: até 3 tentativas de 8 s (o FormSubmit às vezes falha ou fica fora do ar)
   function tentarEmail(n) {
-    return fetch(DESTINO, {
+    return buscar(DESTINO, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify(dados)
-    })
+    }, 8000)
       .then(function (r) { return r.json(); })
       .then(function (res) { if (String(res.success) !== 'true') throw new Error(res.message || 'falha'); return true; })
       .catch(function () {
@@ -290,22 +297,28 @@ document.getElementById('enviar').addEventListener('click', function () {
       });
   }
   var emailOk = tentarEmail(1);
-
-  Promise.all([planilhaOk, emailOk]).then(function (r) {
-    if (!r[1]) {   // último recurso para o e-mail: envio comum do FormSubmit, em segundo plano
-      try {
-        var f = new FormData();
-        Object.keys(dados).forEach(function (k) { f.append(k, dados[k]); });
-        navigator.sendBeacon(DESTINO.replace('/ajax/', '/'), f);
-      } catch (e) {}
-    }
-    if (r[0] || r[1]) {   // chegou em pelo menos um lugar: lead garantido
-      try { fbq('track', 'Lead', { content_category: tipo }); } catch (e) {}   // sem dados pessoais
-      ir(4);
-    } else {
-      botao.disabled = false; botao.textContent = 'Quero minha cotação'; erro.hidden = false;
-    }
+  emailOk.then(function (ok) {
+    if (ok) return;   // último recurso para o e-mail: envio comum do FormSubmit, em segundo plano
+    try {
+      var f = new FormData();
+      Object.keys(dados).forEach(function (k) { f.append(k, dados[k]); });
+      navigator.sendBeacon(DESTINO.replace('/ajax/', '/'), f);
+    } catch (e) {}
   });
+
+  // sucesso assim que chegar em UM dos dois (não espera o outro)
+  var feito = false, falhas = 0;
+  function sucesso() {
+    if (feito) return; feito = true;
+    try { fbq('track', 'Lead', { content_category: tipo }); } catch (e) {}   // sem dados pessoais
+    ir(4);
+  }
+  function falhou() {
+    if (feito || ++falhas < 2) return;
+    botao.disabled = false; botao.textContent = 'Quero minha cotação'; erro.hidden = false;
+  }
+  planilhaOk.then(function (ok) { ok ? sucesso() : falhou(); });
+  emailOk.then(function (ok) { ok ? sucesso() : falhou(); });
 });
 </script>
 </body>
